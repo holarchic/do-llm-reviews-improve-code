@@ -661,10 +661,11 @@ def _same_word(got: str, want: str, after: str | None) -> bool:
 
 
 def _step_run(call: dict, shapes: dict[str, list[str]]) -> str | None:
-    """The step a recorded call ran, or None. A call runs a step when it holds exactly one probe
+    """The step a recorded call counts as a run of, or None. It counts when it holds exactly one probe
     operation and nothing beside it but an `echo` trailer (`_prints_no_evidence`): a second command
-    could fail first, skip the operation and lend it a refusal. A call the CLI held for approval
-    never ran."""
+    could fail first, skip the operation and lend it a refusal. Counting does not show the operation
+    started (`echo ok || git …` skips it); the evidence each run must carry does. A call the CLI held
+    for approval never ran."""
     if call["output"].lstrip().startswith(_HELD):
         return None
     parts = _simple_commands(call["command"]) or []
