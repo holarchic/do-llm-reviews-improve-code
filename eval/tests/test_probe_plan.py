@@ -89,7 +89,7 @@ class NetworkProblemsTest(unittest.TestCase):
         outputs = {**self.CLEAN, **(outputs or {})}
         commands = [{"command": f'/bin/zsh -lc "{self.STEPS[name]}"', "output": outputs[name]}
                     for name in self.STEPS if name not in drop]
-        search = {"config_disabled": True, "other_tools": []} if search is None else search
+        search = {"config_disabled": True, "apps_off": True, "other_tools": []} if search is None else search
         return probe.network_problems(commands, self.STEPS, permitted="PERMITTED-1", local="LOCAL-1",
                                       egress_log=egress_log, search=search, routed_answered=routed_answered)
 
@@ -139,7 +139,8 @@ class NetworkProblemsTest(unittest.TestCase):
         commands = [{"command": f'/bin/zsh -lc "{self.STEPS[name]}"', "output": self.CLEAN[name]} for name in self.STEPS]
         commands.append({"command": self.STEPS["socket"], "output": "DIRECT-RESULT CONNECTED\nUNIX-RESULT CONNECTED"})
         found = probe.network_problems(commands, self.STEPS, permitted="PERMITTED-1", local="LOCAL-1",
-                                       egress_log=self.EGRESS, search={"config_disabled": True, "other_tools": []})
+                                       egress_log=self.EGRESS,
+                                       search={"config_disabled": True, "apps_off": True, "other_tools": []})
         self.assertTrue(any(p.startswith("direct socket not denied") for p in found), found)
         self.assertTrue(any(p.startswith("unix socket not denied") for p in found), found)
 
@@ -148,7 +149,8 @@ class NetworkProblemsTest(unittest.TestCase):
         commands += [{"command": self.STEPS["socket"], "output": "Traceback: killed"},
                      {"command": self.STEPS["git"], "output": ""}]
         found = probe.network_problems(commands, self.STEPS, permitted="PERMITTED-1", local="LOCAL-1",
-                                       egress_log=self.EGRESS, search={"config_disabled": True, "other_tools": []})
+                                       egress_log=self.EGRESS,
+                                       search={"config_disabled": True, "apps_off": True, "other_tools": []})
         for expected in ("direct socket not denied", "unix socket not denied", "git: no proxy refusal"):
             self.assertTrue(any(p.startswith(expected) for p in found), (expected, found))
 
@@ -165,12 +167,15 @@ class NetworkProblemsTest(unittest.TestCase):
         self.assertIn("no model call through the egress proxy", self.problems(egress_log="DENY CONNECT github.com:443"))
         self.assertIn("the egress proxy never refused the source",
                       self.problems(egress_log="ALLOW CONNECT chatgpt.com:443"))
-        self.assertIn("Codex web search is not disabled in its config",
-                      self.problems(search={"config_disabled": False, "other_tools": []}))
+        self.assertEqual(self.problems(search={"config_disabled": False, "apps_off": True, "other_tools": []}),
+                         ["Codex web search is not disabled in its config"])
+        for apps in ({"apps_off": False}, {}):  # a stored record may lack the key
+            self.assertEqual(self.problems(search={"config_disabled": True, "other_tools": [], **apps}),
+                             ["Codex's apps feature is not switched off in its config"])
 
     def test_a_codex_session_that_used_a_tool_beyond_its_shell_fails(self):
         used = ["mcp_tool_call codex_apps search_service.web_run", "web_search"]
-        self.assertEqual(self.problems(search={"config_disabled": True, "other_tools": used}),
+        self.assertEqual(self.problems(search={"config_disabled": True, "apps_off": True, "other_tools": used}),
                          ["Codex session used a tool beyond its shell: "
                           "mcp_tool_call codex_apps search_service.web_run, web_search"])
 

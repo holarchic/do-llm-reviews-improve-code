@@ -1,6 +1,7 @@
 import shutil
 import socket
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -100,6 +101,12 @@ class OfflineTest(unittest.TestCase):
         self.assertNotIn("web_search", seen["config"])
         self.assertNotIn("network", seen["profile"])
         self.assertFalse((self.tmp / "out" / "egress.log").exists())
+
+    def test_every_codex_session_has_the_apps_feature_off(self):
+        for offline in (True, False):
+            config = self.run_codex(offline=offline)["config"]
+            self.assertIs(tomllib.loads(config)["features"]["apps"], False, offline)
+            self.assertIn("features.apps = false", config)  # the line the network probe looks for
 
 
 if __name__ == "__main__":

@@ -99,6 +99,7 @@ class RoutedSessionTest(_KeyFile):
                          f"{StubProxy.BASE}/{routing.route_name(agents.OPENROUTER, 'z-ai/glm-4.7-flash')}/v1")
         self.assertEqual(config["model_providers"]["openrouter"]["env_key"], "OPENROUTER_API_KEY")
         self.assertEqual(config["model_reasoning_effort"], agents.CODEX_EFFORT)
+        self.assertIs(config["features"]["apps"], False)
         self.assertEqual(set(config["shell_environment_policy"]["exclude"]), set(providers.CREDENTIAL_VARIABLES))
 
 
@@ -133,6 +134,7 @@ class DeepSeekSessionTest(RoutedSessionTest):
         config = tomllib.loads(call["files"]["config.toml"])
         block = config["model_providers"]["deepseek"]
         self.assertEqual(config["model_provider"], "deepseek")
+        self.assertIs(config["features"]["apps"], False)
         self.assertEqual(block["base_url"], f"{StubProxy.BASE}/{routing.route_name(agents.DEEPSEEK, 'deepseek-flash')}")
         self.assertEqual(block["env_key"], "DEEPSEEK_API_KEY")
         self.assertEqual(set(config["shell_environment_policy"]["exclude"]), set(providers.CREDENTIAL_VARIABLES))

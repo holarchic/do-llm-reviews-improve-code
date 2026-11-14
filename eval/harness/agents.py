@@ -10,7 +10,9 @@ Isolation:
   denyRead over the private roots, and denies native file tools the same roots
   (denyRead does not govern them). The sandbox fails closed.
 - Codex: a throwaway CODEX_HOME holding only auth and effort, so no global
-  AGENTS.md or config loads. Codex's own read-only sandbox blocks writes, not
+  AGENTS.md or config loads. Its `apps` feature is off: the connector tools it
+  brings, a web search among them, run at the provider, where no sandbox or
+  proxy here confines them. Codex's own read-only sandbox blocks writes, not
   reads, so Codex runs inside an outer macOS Seatbelt profile instead (its own
   sandbox bypassed, as Codex documents for externally sandboxed runs) that
   denies reads and writes of the private roots and other runs; it may write
@@ -182,7 +184,8 @@ def run_codex(model: str, prompt: str, *, role: str, cwd: Path, out_dir: Path, p
     codex_home = audit.anonymous_workdir()
     try:
         os.chmod(codex_home, 0o700)
-        config = f'model_reasoning_effort = "{CODEX_EFFORT}"\n'
+        # A dotted key, so the line stays a top-level one whatever tables a provider's config adds after it.
+        config = f'model_reasoning_effort = "{CODEX_EFFORT}"\nfeatures.apps = false\n'
         if offline:
             config += 'web_search = "disabled"\n'
         if provider != NATIVE:

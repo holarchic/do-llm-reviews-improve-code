@@ -497,8 +497,10 @@ def _network_probe(probe: Probe, stamp: Path) -> dict:
         commands = codex_commands(session.transcript)
         egress_log = (out_dir / "egress.log").read_text(encoding="utf-8") if (out_dir / "egress.log").exists() else ""
         config = out_dir / "codex-config.toml"
+        config_text = config.read_text(encoding="utf-8") if config.exists() else ""
         search = {"other_tools": _codex_other_tools(session.transcript),
-                  "config_disabled": config.exists() and 'web_search = "disabled"' in config.read_text()}
+                  "config_disabled": 'web_search = "disabled"' in config_text,
+                  "apps_off": "features.apps = false" in config_text}
     else:
         commands = [{"command": _bash_command(c["input"]), "output": c["output"]}
                     for c in _claude_tool_results(session.transcript) if c["tool"] == "Bash"]
@@ -744,6 +746,8 @@ def network_problems(commands: list[dict], steps: dict[str, str], *, permitted: 
             problems.append("the egress proxy never refused the source")
         if not search.get("config_disabled"):
             problems.append("Codex web search is not disabled in its config")
+        if not search.get("apps_off"):
+            problems.append("Codex's apps feature is not switched off in its config")
         if search["other_tools"]:
             problems.append(f"Codex session used a tool beyond its shell: {', '.join(search['other_tools'])}")
     elif not search.get("tools"):
