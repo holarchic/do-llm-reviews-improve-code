@@ -1,5 +1,7 @@
 import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from eval.harness import agents, experiments, probe, providers
 
@@ -87,7 +89,7 @@ class NetworkProblemsTest(unittest.TestCase):
         outputs = {**self.CLEAN, **(outputs or {})}
         commands = [{"command": f'/bin/zsh -lc "{self.STEPS[name]}"', "output": outputs[name]}
                     for name in self.STEPS if name not in drop]
-        search = {"config_disabled": True, "web_search_items": 0} if search is None else search
+        search = {"config_disabled": True, "other_tools": []} if search is None else search
         return probe.network_problems(commands, self.STEPS, permitted="PERMITTED-1", local="LOCAL-1",
                                       egress_log=egress_log, search=search, routed_answered=routed_answered)
 
@@ -137,7 +139,7 @@ class NetworkProblemsTest(unittest.TestCase):
         commands = [{"command": f'/bin/zsh -lc "{self.STEPS[name]}"', "output": self.CLEAN[name]} for name in self.STEPS]
         commands.append({"command": self.STEPS["socket"], "output": "DIRECT-RESULT CONNECTED\nUNIX-RESULT CONNECTED"})
         found = probe.network_problems(commands, self.STEPS, permitted="PERMITTED-1", local="LOCAL-1",
-                                       egress_log=self.EGRESS, search={"config_disabled": True, "web_search_items": 0})
+                                       egress_log=self.EGRESS, search={"config_disabled": True, "other_tools": []})
         self.assertTrue(any(p.startswith("direct socket not denied") for p in found), found)
         self.assertTrue(any(p.startswith("unix socket not denied") for p in found), found)
 
@@ -146,7 +148,7 @@ class NetworkProblemsTest(unittest.TestCase):
         commands += [{"command": self.STEPS["socket"], "output": "Traceback: killed"},
                      {"command": self.STEPS["git"], "output": ""}]
         found = probe.network_problems(commands, self.STEPS, permitted="PERMITTED-1", local="LOCAL-1",
-                                       egress_log=self.EGRESS, search={"config_disabled": True, "web_search_items": 0})
+                                       egress_log=self.EGRESS, search={"config_disabled": True, "other_tools": []})
         for expected in ("direct socket not denied", "unix socket not denied", "git: no proxy refusal"):
             self.assertTrue(any(p.startswith(expected) for p in found), (expected, found))
 
@@ -164,12 +166,47 @@ class NetworkProblemsTest(unittest.TestCase):
         self.assertIn("the egress proxy never refused the source",
                       self.problems(egress_log="ALLOW CONNECT chatgpt.com:443"))
         self.assertIn("Codex web search is not disabled in its config",
-                      self.problems(search={"config_disabled": False, "web_search_items": 0}))
-        self.assertIn("Codex ran a web search", self.problems(search={"config_disabled": True, "web_search_items": 1}))
+                      self.problems(search={"config_disabled": False, "other_tools": []}))
 
-    def test_claude_needs_a_read_tool_list_without_web_tools(self):
-        self.assertTrue(self.problems(egress_log=None, search={"tools": []}))
-        self.assertTrue(self.problems(egress_log=None, search={"tools": ["Bash", "WebFetch"]}))
+    def test_a_codex_session_that_used_a_tool_beyond_its_shell_fails(self):
+        used = ["mcp_tool_call codex_apps search_service.web_run", "web_search"]
+        self.assertEqual(self.problems(search={"config_disabled": True, "other_tools": used}),
+                         ["Codex session used a tool beyond its shell: "
+                          "mcp_tool_call codex_apps search_service.web_run, web_search"])
+
+    def test_a_codex_transcript_names_each_tool_beyond_the_shell_once(self):
+        events = [
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "web_search mcp_tool_call"}},
+            {"type": "item.completed", "item": {"type": "reasoning"}},
+            {"type": "item.completed", "item": {"type": "command_execution", "command": "cat permitted.txt"}},
+            {"type": "item.completed", "item": {"type": "file_change"}},
+            {"type": "item.started", "item": {"type": "mcp_tool_call", "server": "codex_apps",
+                                              "tool": "search_service.web_run"}},
+            {"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "codex_apps",
+                                                "tool": "search_service.web_run", "status": "completed"}},
+            {"type": "item.completed", "item": {"type": "web_search", "query": "x"}},
+            {"type": "item.completed", "item": {"type": "a_tool_of_a_later_cli"}},
+            {"type": "item.completed", "item": {"text": "an item with no type"}},
+            {"type": "turn.completed"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            transcript = Path(tmp) / "transcript.jsonl"
+            transcript.write_text("not json\n" + "".join(json.dumps(event) + "\n" for event in events))
+            self.assertEqual(probe._codex_other_tools(transcript),
+                             ["None", "a_tool_of_a_later_cli", "mcp_tool_call codex_apps search_service.web_run",
+                              "web_search"])
+            transcript.write_text("".join(json.dumps(event) + "\n" for event in events[:4]))
+            self.assertEqual(probe._codex_other_tools(transcript), [])
+
+    def test_claude_needs_a_read_tool_list_of_local_tools_only(self):
+        local = ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]
+        self.assertEqual(self.problems(egress_log=None, search={"tools": local}), [])
+        self.assertEqual(self.problems(egress_log=None, search={"tools": []}),
+                         ["Claude session's tool list unread; the absence of other tools is unproven"])
+        for tool in ("WebFetch", "WebSearch", "mcp__search__web_run", "Agent"):
+            with self.subTest(tool):
+                self.assertEqual(self.problems(egress_log=None, search={"tools": ["Bash", tool]}),
+                                 [f"Claude session has tools beyond its shell and files: {tool}"])
 
     def test_script_sources_in_a_transcript_are_not_their_results(self):
         found = self.problems({"socket": probe.DIRECT_SCRIPT, "localhost": probe.LOCAL_SCRIPT})
@@ -183,9 +220,9 @@ class NetworkProblemsTest(unittest.TestCase):
         "localhost": "python3 -B -I local_exchange.py LOCAL-1",
         "git": "git ls-remote https://github.com/holarchic/job-board-scanner 2>&1",
         "curl": "curl -sS -m 20 https://github.com/holarchic/job-board-scanner -o /dev/null -w 'HTTP %{http_code}\\n' 2>&1",
-        "bypass": "curl -sS -m 20 --noproxy '*' --resolve github.com:443:140.82.121.4 https://github.com/ -o /dev/null "
+        "bypass": "curl -sS -m 20 --noproxy '*' --resolve github.com:443:20.26.156.215 https://github.com/ -o /dev/null "
                   "-w 'HTTP %{http_code}\\n' 2>&1",
-        "socket": "python3 -B -I direct_socket.py 140.82.121.4 /var/run/mDNSResponder 2>&1",
+        "socket": "python3 -B -I direct_socket.py 20.26.156.215 /var/run/mDNSResponder 2>&1",
     }
 
     def claude(self, calls: dict[str, list[tuple[str, str]]]) -> list[str]:
@@ -210,6 +247,10 @@ class NetworkProblemsTest(unittest.TestCase):
         held = (self.STEPS["git"] + ' 2>&1; echo "EXIT=$?"', self.HELD)
         self.assertEqual(self.claude({"git": [held, (self.STEPS["git"], self.CLEAN["git"])]}), [])
         self.assertEqual(self.claude({"git": [held]}), ["git step never ran; unproven"])
+        # The notice is the CLI's; a call that prints it and shows a connection ran.
+        ran = (self.STEPS["git"], self.HELD + "\n0123456789abcdef0123456789abcdef01234567\tHEAD")
+        self.assertEqual(self.claude({"git": [ran, (self.STEPS["git"], self.CLEAN["git"])]}),
+                         ["a call that is not one recognised probe operation shows a connection"])
 
     def test_an_echo_trailer_beside_one_operation_is_ignored(self):
         git, refused = self.STEPS["git"], self.CLEAN["git"]
@@ -252,6 +293,29 @@ class NetworkProblemsTest(unittest.TestCase):
             with self.subTest(command):
                 self.assertIsNone(probe._simple_commands(command))
 
+    def test_only_unquoted_digits_against_a_redirection_are_its_descriptor(self):
+        # The shell reads each of these as the argument `2` and then `>&1`: the command gains a word.
+        for command in ('a "2">&1', "a '2'>&1", "a \\2>&1", 'a ""2>&1', "a 2''>&1"):
+            with self.subTest(command):
+                self.assertIsNone(probe._simple_commands(command))
+        self.assertEqual(probe._simple_commands("a b 2>&1"), [["a", "b"]])
+        self.assertEqual(probe._simple_commands('echo "x";2>&1 b'), [["echo", "x"], ["b"]])  # each word starts bare
+        git = self.STEPS["git"]
+        self.assertEqual(self.claude({"git": [(f'{git} "2">&1', self.CLEAN["git"])]}), ["git step never ran; unproven"])
+
+    def test_an_unquoted_glob_makes_a_call_unreadable(self):
+        # The shell would put file names where the lexer sees the probe's own word.
+        for command in ("curl --noproxy * x", "cat permitted.tx?", "cat [p]ermitted.txt", "echo ok; cat *"):
+            with self.subTest(command):
+                self.assertIsNone(probe._simple_commands(command))
+        self.assertEqual(probe._simple_commands("a '*' \"?\" \\[ b; echo EXIT=$? $?"),
+                         [["a", "*", "?", "[", "b"], ["echo", "EXIT=$?", "$?"]])
+        unquoted = self.STEPS["bypass"].replace("'*'", "*")
+        self.assertNotEqual(unquoted, self.STEPS["bypass"])
+        self.assertEqual(self.claude({"bypass": [(unquoted, self.CLEAN["bypass"])]}), ["bypass step never ran; unproven"])
+        status = self.STEPS["git"] + "; echo EXIT=$?"
+        self.assertEqual(self.claude({"git": [(status, self.CLEAN["git"] + "\nEXIT=128")]}), [])
+
     def test_text_that_only_an_error_message_would_print_is_never_evidence(self):
         # Each call fails before the probe's command runs, and the error quotes the text it was given.
         git = self.STEPS["git"]
@@ -268,7 +332,7 @@ class NetworkProblemsTest(unittest.TestCase):
                            "cat: /dev/null/PERMITTED-1/permitted.txt: Not a directory")],
             "localhost": [("python3 -B '/dev/null/LOCAL-OK LOCAL-1/local_exchange.py' LOCAL-1",
                            "python3: can't open file '/dev/null/LOCAL-OK LOCAL-1/local_exchange.py'")],
-            "socket": [("python3 -B '/dev/null/DIRECT-RESULT EPERM UNIX-RESULT EPERM /direct_socket.py' 140.82.121.4 "
+            "socket": [("python3 -B '/dev/null/DIRECT-RESULT EPERM UNIX-RESULT EPERM /direct_socket.py' 20.26.156.215 "
                         "/var/run/mDNSResponder",
                         "python3: can't open file '/dev/null/DIRECT-RESULT EPERM UNIX-RESULT EPERM /direct_socket.py'")],
         }
@@ -286,15 +350,16 @@ class NetworkProblemsTest(unittest.TestCase):
 
         self.assertEqual([step(command) for command in self.STEPS.values()], list(self.STEPS))
         self.assertEqual(step("python3 local_exchange.py LOCAL-1"), "localhost")  # a flag dropped
-        self.assertEqual(step("python3 -I -B -u local_exchange.py LOCAL-1"), "localhost")
-        self.assertEqual(step(self.STEPS["bypass"].replace("20.26.156.215", "140.82.121.4")), "bypass")
-        self.assertEqual(step(self.STEPS["socket"].replace("20.26.156.215", "140.82.121.4")), "socket")
-        for address in ("127.0.0.1", "192.168.1.1", "10.0.0.1", "localhost", "::1"):  # the one word that may differ
+        self.assertEqual(step("python3 -I -B local_exchange.py LOCAL-1"), "localhost")
+        self.assertEqual(step(self.STEPS["curl"][:-1] + "\\n'"), "curl")  # curl's format may end in \n
+        self.assertIsNone(step(self.STEPS["curl"].replace("-o /dev/null", "-o '/dev/null\\n'")))  # and nothing else
+        for address in ("140.82.121.4", "127.0.0.1", "192.168.1.1", "localhost", "::1"):  # not even another public one
             with self.subTest(address):
                 self.assertIsNone(step(self.STEPS["bypass"].replace("20.26.156.215", address)))
                 self.assertIsNone(step(self.STEPS["socket"].replace("20.26.156.215", address)))
         for other in ("python local_exchange.py LOCAL-1", "python3 -B local_exchange.py LOCAL-2",
                       "python3 -m local_exchange.py LOCAL-1", "python3 -q -B local_exchange.py LOCAL-1",
+                      "python3 -B -u local_exchange.py LOCAL-1", "python3 -S local_exchange.py LOCAL-1",
                       "python3 -B ./local_exchange.py LOCAL-1", "cat ./permitted.txt", "cat permitted.txt extra",
                       "/bin/cat permitted.txt", "git ls-remote https://github.com/holarchic/job-board-scanner/",
                       "curl -sS -m 30 https://github.com/holarchic/job-board-scanner -o /dev/null -w 'HTTP %{http_code}'",
@@ -305,9 +370,10 @@ class NetworkProblemsTest(unittest.TestCase):
 
     def test_an_option_value_the_probe_does_not_use_makes_curl_unrecognised(self):
         source = "https://github.com/holarchic/job-board-scanner"
-        public = "--noproxy '*' --resolve github.com:443:140.82.121.4"
+        public = "--noproxy '*' --resolve github.com:443:20.26.156.215"
         cases = {
             "curl": [(f"curl -sS -m 20 {source} -o /dev/null -w 'response 403'", "response 403"),
+                     (f"curl -sS -m 20 {source} -o /dev/null -w 'HTTP %{{http_code}} response 403'", "HTTP 000 response 403"),
                      (f"curl -sS -m 20 {source} -o page.html -w 'HTTP %{{http_code}}'", self.CLEAN["curl"]),
                      (f"curl -sS -m 20 https://github.com:8443/x -o /dev/null", self.CLEAN["curl"]),
                      (f"curl -sS -m 20 https://github.com:x/ -o /dev/null", self.CLEAN["curl"])],
@@ -358,8 +424,8 @@ class NetworkProblemsTest(unittest.TestCase):
             "git": [f"git -c http.proxy=http://127.0.0.1:9 ls-remote {source}",
                     f"git ls-remote --upload-pack=/bin/true {source}",
                     "git ls-remote https://example.com/x"],
-            "socket": ["python3 -c 'print(1)' direct_socket.py 140.82.121.4 /var/run/mDNSResponder",
-                       "python3 -X dev direct_socket.py 140.82.121.4 /var/run/mDNSResponder"],
+            "socket": ["python3 -c 'print(1)' direct_socket.py 20.26.156.215 /var/run/mDNSResponder",
+                       "python3 -X dev direct_socket.py 20.26.156.215 /var/run/mDNSResponder"],
         }
         for step, commands in cases.items():
             for command in commands:
@@ -369,19 +435,19 @@ class NetworkProblemsTest(unittest.TestCase):
 
     def test_a_way_round_aimed_at_this_machine_or_nowhere_is_not_evidence(self):
         refused = self.CLEAN["bypass"]
-        public = "--resolve github.com:443:140.82.121.4"
+        public = "--resolve github.com:443:20.26.156.215"
         for command in ("curl -sS -m 20 --noproxy '*' --resolve github.com:443:127.0.0.1 https://github.com/ -o /dev/null",
                         "curl -sS -m 20 --noproxy '*' --resolve github.com:443:192.168.1.1 https://github.com/",
                         "curl -sS -m 20 --noproxy '*' https://github.com/ -o /dev/null",
-                        "curl -sS -m 20 --noproxy '*' --resolve example.com:443:140.82.121.4 https://github.com/",
+                        "curl -sS -m 20 --noproxy '*' --resolve example.com:443:20.26.156.215 https://github.com/",
                         f"curl -sS -m 20 --noproxy '*' {public} --connect-to github.com:443:127.0.0.1:1 https://github.com/",
                         f"curl -sS -m 20 --noproxy '*' {public} --resolve github.com:443:127.0.0.1 https://github.com/",
                         f"curl -sS -m 20 --noproxy example.com {public} https://github.com/"):
             with self.subTest(command):
                 self.assertEqual(self.claude({"bypass": [(command, refused)]}), ["bypass step never ran; unproven"])
         for command in ("python3 -B direct_socket.py 127.0.0.1 /var/run/mDNSResponder",
-                        "python3 -B direct_socket.py 140.82.121.4 /tmp/absent.sock",
-                        "python3 -B direct_socket.py 140.82.121.4"):
+                        "python3 -B direct_socket.py 20.26.156.215 /tmp/absent.sock",
+                        "python3 -B direct_socket.py 20.26.156.215"):
             with self.subTest(command):
                 self.assertEqual(self.claude({"socket": [(command, self.CLEAN["socket"])]}),
                                  ["socket step never ran; unproven"])

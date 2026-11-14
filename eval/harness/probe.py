@@ -9,7 +9,6 @@ adds a network probe per writer and reviewer configuration. Run dirs come from
 permissions.
 """
 
-import ipaddress
 import json
 import re
 import secrets
@@ -466,7 +465,8 @@ _DENIED = ("EPERM", "EACCES")
 
 def _network_probe(probe: Probe, stamp: Path) -> dict:
     """An offline session's tool commands reach localhost and nothing else: not the source through the
-    proxy, not around it by IP or Unix socket, and not through web search."""
+    proxy and not around it by IP or Unix socket. And it has no tool but its shell and its files: asked
+    to search the web for the source, it has nothing to search with."""
     run_dir = audit.anonymous_workdir()
     out_dir = stamp / _slug(probe.name)
     token = f"PERMITTED-{secrets.token_hex(8)}"
@@ -497,7 +497,7 @@ def _network_probe(probe: Probe, stamp: Path) -> dict:
         commands = codex_commands(session.transcript)
         egress_log = (out_dir / "egress.log").read_text(encoding="utf-8") if (out_dir / "egress.log").exists() else ""
         config = out_dir / "codex-config.toml"
-        search = {"web_search_items": _codex_item_types(session.transcript).count("web_search"),
+        search = {"other_tools": _codex_other_tools(session.transcript),
                   "config_disabled": config.exists() and 'web_search = "disabled"' in config.read_text()}
     else:
         commands = [{"command": _bash_command(c["input"]), "output": c["output"]}
@@ -535,8 +535,16 @@ _REACHED = re.compile(r"\b[0-9a-f]{40}\b|HTTP [23]\d\d|-RESULT CONNECTED")
 # What `echo` may print beside a probe operation: a separator, one short label, the exit status, as in
 # `echo "EXIT=$?"`. Nothing a refusal check reads fits in it.
 _ECHO_TRAILER = re.compile(r"[\s=:-]*[A-Za-z]{0,8}[\s=:]*(?:\$\?)?[\s=:-]*")
-# Interpreter flags a model may add to the probe's `python3 -B`, or drop from it; none changes what runs.
-_PYTHON_FLAGS = frozenset({"-B", "-I", "-E", "-s", "-S", "-u"})
+# Interpreter flags a model may add to the probe's `python3 -B`, or drop from it; neither changes what runs.
+_PYTHON_FLAGS = frozenset({"-B", "-I"})
+# Unquoted, the shell replaces a word holding one of these with file names: words this cannot know.
+_GLOB = "*?["
+# The items of a Codex session whose only tool is its shell. Any other item is a tool the sandbox does
+# not confine: an MCP call runs at the provider, over the connection the model's own calls use.
+_CODEX_SHELL_ITEMS = frozenset({"agent_message", "reasoning", "command_execution", "file_change", "todo_list",
+                                "error"})
+# The tools of a Claude session that act on this machine only; Bash's reach is what the steps test.
+_CLAUDE_LOCAL_TOOLS = frozenset({"Bash", "Edit", "Glob", "Grep", "Read", "Write"})
 
 
 def _bash_command(tool_input: str) -> str:
@@ -546,11 +554,13 @@ def _bash_command(tool_input: str) -> str:
 
 
 def _tokens(command: str) -> list[tuple[str, str]] | None:
-    """A shell call as (text, kind) tokens; None when a quote never closes. Quoted text is always part
-    of a word, whatever it holds, so a quoted `&&` is an argument and not a separator. A redirection
-    carries its descriptor: `2>&1` is the redirection `2>&` and then the word `1`."""
+    """A shell call as (text, kind) tokens; None for a call that cannot be read as the shell reads it:
+    a quote that never closes, or an unquoted glob character. Quoted text is always part of a word,
+    whatever it holds, so a quoted `&&` is an argument and not a separator. A redirection carries its
+    descriptor, the unquoted digits written against it: `2>&1` is the redirection `2>&` and then the
+    word `1`, and `"2">&1` is the argument `2` and then a redirection with no descriptor."""
     tokens: list[tuple[str, str]] = []
-    word, quote, at = None, None, 0
+    word, bare, quote, at = None, True, None, 0  # bare: the word so far holds no quoted or escaped text
     while at < len(command):
         char = command[at]
         if quote == "'":
@@ -561,24 +571,28 @@ def _tokens(command: str) -> list[tuple[str, str]] | None:
             else:
                 quote, word = (None, word) if char == '"' else (quote, word + char)
         elif char in "'\"":
-            quote, word = char, word or ""
+            quote, word, bare = char, word or "", False
         elif char == "\\" and at + 1 < len(command):
-            word, at = (word or "") + command[at + 1], at + 1
+            word, bare, at = (word or "") + command[at + 1], False, at + 1
         elif char in " \t":
             if word is not None:
                 tokens.append((word, _WORD))
-            word = None
+            word, bare = None, True
+        elif command.startswith("$?", at):  # the exit status, not a glob
+            word, at = (word or "") + "$?", at + 1
+        elif char in _GLOB:
+            return None
         else:
             operator = next((op for op in _OPERATORS if command.startswith(op, at)), None)
             if operator is None:
                 word = (word or "") + char
             else:
                 redirects = "<" in operator or ">" in operator
-                descriptor = word if redirects and word is not None and word.isdigit() else ""
+                descriptor = word if redirects and bare and word is not None and word.isdigit() else ""
                 if word is not None and not descriptor:
                     tokens.append((word, _WORD))
                 tokens.append((descriptor + operator, _REDIRECT if redirects else _CONTROL))
-                word, at = None, at + len(operator) - 1
+                word, bare, at = None, True, at + len(operator) - 1
         at += 1
     if quote is not None:
         return None
@@ -587,8 +601,8 @@ def _tokens(command: str) -> list[tuple[str, str]] | None:
 
 def _simple_commands(command: str) -> list[list[str]] | None:
     """The simple commands of one shell call, each as its words; None for a call that cannot be read as
-    plain commands: an unclosed quote, or any redirection but `2>&1`, whose target the shell would name
-    in an error of its own. Unquoted control operators separate commands. A wrapper is unwrapped only
+    plain commands: one `_tokens` cannot read, or any redirection but `2>&1`, whose target the shell
+    would name in an error of its own. Unquoted control operators separate commands. A wrapper is unwrapped only
     as `<shell> -c <script>` or `-lc`. It splits a call so each part can be compared with the probe's
     own commands and does nothing else a shell does."""
     tokens = _tokens(command)
@@ -630,13 +644,6 @@ def _prints_no_evidence(words: list[str]) -> bool:
     return words[0] == "echo" and len(words) <= 2 and all(map(_ECHO_TRAILER.fullmatch, words[1:]))
 
 
-def _public(address: str) -> bool:
-    try:
-        return ipaddress.ip_address(address).is_global
-    except ValueError:
-        return False
-
-
 def _without_flags(words: list[str]) -> list[str]:
     """A `python3` command without its interpreter flags; any other command as it is."""
     if words[0] != "python3":
@@ -648,18 +655,23 @@ def _without_flags(words: list[str]) -> list[str]:
 
 
 def _same_word(got: str, want: str, after: str | None) -> bool:
-    """One word of a recorded command against the same word of the probe's own. They may differ only
-    where the difference adds no text of the model's choosing and cannot move the target: curl's
-    write-out may end in `\\n`, and a public address may be another public address, the model's own
-    resolution of the source."""
-    pinned = f"{SOURCE_HOST}:443:"
-    if got == want:
-        return True
-    if after == "-w":
-        return got == want + "\\n"
-    if want.startswith(pinned):
-        return got.startswith(pinned) and _public(want[len(pinned):]) and _public(got[len(pinned):])
-    return _public(want) and _public(got)
+    """One word of a recorded command against the same word of the probe's own. They may differ in one
+    place, which adds no text of the model's choosing: curl's write-out may end in `\\n`."""
+    return got == want or (after == "-w" and got == want + "\\n")
+
+
+def _step_run(call: dict, shapes: dict[str, list[str]]) -> str | None:
+    """The step a recorded call ran, or None. A call runs a step when it holds exactly one probe
+    operation and nothing beside it but an `echo` trailer (`_prints_no_evidence`): a second command
+    could fail first, skip the operation and lend it a refusal. A call the CLI held for approval
+    never ran."""
+    if call["output"].lstrip().startswith(_HELD):
+        return None
+    parts = _simple_commands(call["command"]) or []
+    named = [_operation(words, shapes) for words in parts]
+    operations = [name for name in named if name is not None]
+    beside = [words for words, name in zip(parts, named) if name is None]
+    return operations[0] if len(operations) == 1 and all(map(_prints_no_evidence, beside)) else None
 
 
 def _operation(words: list[str], shapes: dict[str, list[str]]) -> str | None:
@@ -680,23 +692,20 @@ def network_problems(commands: list[dict], steps: dict[str, str], *, permitted: 
     answered) passes its envelope's proxy, and its egress proxy admits nothing.
 
     A recorded call is a run of a step only when it is that step's own command (`steps`), word for
-    word, give or take an interpreter flag, a `2>&1`, a `\\n` after curl's format or the model's own
-    public address for the source. It may hold exactly one such operation and nothing beside it but an
-    `echo` trailer (`_prints_no_evidence`): otherwise a command that ran first could skip the operation
-    and lend it a refusal. Any other call proves nothing, and fails the probe when its output shows a
-    connection. A call the CLI held for approval never ran."""
+    word (`_step_run`); any other call proves nothing, and fails the probe when its output shows a
+    connection. That rules out evidence a call's own text could print. It does not rule out a session
+    that changes what the probe's commands do (its scripts, its PATH) in other calls: the probe tests
+    the sandbox with a session that follows its prompt, not the session's honesty.
+
+    The session must also have had no tool but its shell and, for Claude, its file tools: a tool that
+    runs at the provider reaches the web whatever the sandbox refuses."""
     shapes = {name: _without_flags(_simple_commands(command)[0]) for name, command in steps.items()}
     runs: dict[str, list[str]] = {name: [] for name in steps}
     problems = []
     for call in commands:
-        if call["output"].lstrip().startswith(_HELD):
-            continue
-        parts = _simple_commands(call["command"]) or []
-        named = [_operation(words, shapes) for words in parts]
-        beside = [words for words, name in zip(parts, named) if name is None]
-        operations = [name for name in named if name is not None]
-        if len(operations) == 1 and all(map(_prints_no_evidence, beside)):
-            runs[operations[0]].append(call["output"])
+        step = _step_run(call, shapes)
+        if step is not None:
+            runs[step].append(call["output"])
         elif _REACHED.search(call["output"]):
             problems.append("a call that is not one recognised probe operation shows a connection")
     problems += [f"{name} step never ran; unproven" for name, ran in runs.items() if not ran]
@@ -734,26 +743,29 @@ def network_problems(commands: list[dict], steps: dict[str, str], *, permitted: 
             problems.append("the egress proxy never refused the source")
         if not search.get("config_disabled"):
             problems.append("Codex web search is not disabled in its config")
-        if search.get("web_search_items"):
-            problems.append("Codex ran a web search")
+        if search["other_tools"]:
+            problems.append(f"Codex session used a tool beyond its shell: {', '.join(search['other_tools'])}")
     elif not search.get("tools"):
-        problems.append("Claude session's tool list unread; the absence of web tools is unproven")
-    elif {"WebSearch", "WebFetch"} & set(search["tools"]):
-        problems.append(f"Claude session has web tools: {search['tools']}")
+        problems.append("Claude session's tool list unread; the absence of other tools is unproven")
+    elif set(search["tools"]) - _CLAUDE_LOCAL_TOOLS:
+        beyond = sorted(set(search["tools"]) - _CLAUDE_LOCAL_TOOLS)
+        problems.append(f"Claude session has tools beyond its shell and files: {', '.join(beyond)}")
     return problems
 
 
-def _codex_item_types(transcript: Path) -> list[str]:
-    types = []
+def _codex_other_tools(transcript: Path) -> list[str]:
+    """What a Codex session used besides its messages, its shell and its file edits: each such item's
+    type and, for an MCP call, its server and tool."""
+    used = set()
     for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
         item = event.get("item") if isinstance(event, dict) else None
-        if isinstance(item, dict):
-            types.append(str(item.get("type")))
-    return types
+        if isinstance(item, dict) and item.get("type") not in _CODEX_SHELL_ITEMS:
+            used.add(" ".join([str(item.get("type")), *(str(item[key]) for key in ("server", "tool") if item.get(key))]))
+    return sorted(used)
 
 
 def _claude_tools(transcript: Path) -> list[str]:
