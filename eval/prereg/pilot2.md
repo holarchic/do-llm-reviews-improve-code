@@ -1,6 +1,8 @@
 # Pre-registration: build-loop eval pilot 2
 
-**Withdrawn before its freeze; no scored run.** Calibration and two writer screens showed that every open-weight writer that stays on task passes these tasks solo at 73–100%. The 40–70% band came only from writers derailing, a different failure from the one under test. The replay (`eval/prereg/replay.md`) replaces this design. The text below is the draft as it stood.
+**Withdrawn before its freeze; no scored run.** Calibration and two writer screens showed that every open-weight writer that stays on task passes these tasks solo at 73–100%. The 40–70% band came only from writers derailing, a different failure from the one under test. The replay (`eval/prereg/replay.md`) replaces this design. The text below is the draft as it stood, apart from the redaction noted next.
+
+**Redacted 2026-12-31.** The calibration spend cap and the measured costs per build were removed and are marked `[redacted]`. No arm, task, measure, threshold, score or scored-run rule was changed.
 
 Fixed before any scored run. The frozen inputs are hashed in `eval/manifests/pilot2.json`: this file, the five tasks, the harness code (including model ids, arms, prompts, thresholds, prices and the schedule seed) and the shipped skill files the prompts are built from.
 
@@ -120,7 +122,7 @@ Every scored session is checked for an unrouted model again. Every run's saved f
 ## Spend and schedule
 
 - **Spend cap:** jobs are admitted only while the key's spend since the scored phase began is under $10. A ledger keeps the phase's baseline across resumes, and unreadable usage refuses a job. The cap is checked at admission: jobs already running finish, so final spend can exceed it by what they cost.
-- **Calibration:** had its own $5 cap.
+- **Calibration:** had its own cap of [redacted].
 - **Schedule:** 5 tasks × 3 arms × 3 replicates, shuffled with seed 20261201, five jobs at a time, never two of the same task at once.
 
 ## Threats to validity
@@ -149,7 +151,7 @@ All runs were solo, discarded and unscored. Primary is the hidden-test pass perc
 | semver-range | 100 / 100 | 91.7 / 100 |
 | ignore-match | 100 / 100 | 100 / 100 |
 
-About $0.06 per build.
+Cost per build: [redacted].
 
 **Writer screen 1** (1 build each, calc-expr / semver-range):
 
@@ -168,15 +170,15 @@ About $0.06 per build.
 | json-patch | 66 / 41 |
 | semver-range | 29 / 0 |
 
-Four of the ten builds derailed. About $0.22 per build.
+Four of the ten builds derailed. Cost per build: [redacted].
 
 **Writer screen 2** (`:exacto` routing; json-patch / calc-expr / semver-range):
 
 | Writer | Primary | Cost per build |
 |---|---|---|
-| MiMo-V2.6-Flash | 100 / 100 / 100 | about $0.05 |
-| DeepSeek-V4-Flash-0731 | 100 / 100 / 0 | about $0.015 |
-| Laguna-XS-2.1 | 95 / 94 / 84 | about $0.28 |
+| MiMo-V2.6-Flash | 100 / 100 / 100 | [redacted] |
+| DeepSeek-V4-Flash-0731 | 100 / 100 / 0 | [redacted] |
+| Laguna-XS-2.1 | 95 / 94 / 84 | [redacted] |
 | Nemotron-3.5-Lightning | 73 / 87 / 77 | — |
 | Nex-N2.5-Pro | 100 / 92 / 100 | — |
 
