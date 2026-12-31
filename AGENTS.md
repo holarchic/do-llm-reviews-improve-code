@@ -16,7 +16,7 @@
 
 Python 3, standard library only. Model runs need Claude Code and Codex CLI logged in; scoring, `validate` and `report` make none.
 
-- Tests: `python3 -m unittest discover -s eval/tests -t .` (expect OK, ~6.5 min; run it alone, one admission test is load-sensitive)
+- Tests: `python3 -m unittest discover -s eval/tests -t .` (~6.5 min; run it alone, one admission test is load-sensitive)
 - Reproduce v1: `python3 -m eval report --experiment replay`
 - Harness commands: `python3 -m eval --help` and SPEC.md
 - One unscored review cell: `python3 -m eval calibrate --experiment plain-review --arm same --task ID --reps 1` (or `--arm other`)
@@ -29,5 +29,5 @@ Python 3, standard library only. Model runs need Claude Code and Codex CLI logge
 - TASKS.md: status and open work. NOTES.md: decisions; full entries in `archive/notes-2026.md`.
 - `skills/`: the pinned subject under test, not this project's code.
 - `eval/data/`: about 650M of run records and source mirrors; gitignored.
-- Routed provider keys: 0600 files outside the repo, read at call time; there are no environment variables.
+- Routed provider keys: 0600 files outside the repo, read at call time; no environment variables.
 - Plans and private-repo census rows are not in this repository.
