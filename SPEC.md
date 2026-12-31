@@ -1,5 +1,5 @@
 ---
-version: 0.13.1
+version: 0.13.2
 updated: 2026-12-31
 ---
 
@@ -40,7 +40,7 @@ A pre-registered measurement of what an LLM reviewer adds to an LLM builder's co
 - The harness drives the loop from a script (each step one isolated headless session), scores builds with hidden tests and, per experiment, with blind pairwise frontier judges or planted bugs; each experiment's scoring rule is pre-registered, and its tasks, prompts, settings and the subject skills are frozen in its manifest before any scored run.
 - The replay rebuilds real phases of a loop-built repo from their starting tree, with tool commands offline, and scores the defects the historical reviews caught, the feature tests passed and the base tests broken.
 - The base experiment is plain review: a solo build, one review of the change and one fix, each reviewer applied to a copy of the same build, so every build is its own control. Techniques are later rungs of one change each, the build loop last.
-- The program runs as a foundation (A), the base experiment (B) on the held subscriptions with no paid call, then rungs; paid routes start with the first open-weight rung. B's first post waits for a strong result; the repo publishes every registered result regardless.
+- The program runs as a foundation (A), the base experiment (B) on the held subscriptions with no paid call, then rungs; paid routes start with the first open-weight rung. The repo publishes every registered result.
 
 ## Decisions
 
