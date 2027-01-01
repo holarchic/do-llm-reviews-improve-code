@@ -2,6 +2,13 @@
 
 Decisions, newest first. The full entries, with the measurements and review logs, are in [archive/notes-2026.md](archive/notes-2026.md).
 
+## 2027-01-01 — The tests run on GitHub
+
+Nightly run. `.github/workflows/ci.yml` runs the whole suite on Linux with Python 3.13.
+
+- **Found:** the suite is not standard-library only in practice. It needs `claude`, `codex` and `ruff` on the PATH, a `~/.codex/auth.json`, a writable `/private/tmp`, and a user other than root. CI installs pinned versions and writes an empty login, so no model can be called.
+- **Not covered:** v1's replay records are not in Git, so the tests that read them are skipped there. No test runs macOS's `sandbox-exec`.
+
 ## 2026-12-31 — State files go in Git, one shape each
 
 AGENTS.md, SPEC.md, TASKS.md and NOTES.md are tracked here from now on.
