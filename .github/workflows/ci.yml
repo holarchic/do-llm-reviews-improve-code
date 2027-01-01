@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      # The tests fake every model session, but the harness reads each CLI's version and scores
+      # builds with ruff. Nothing is logged in, so no model can be called.
+      - name: Install the command-line tools
+        run: |
+          npm install --global @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0
+          python -m pip install ruff==0.16.9
+
+      # The harness keeps its run directories under macOS's /private/tmp and copies Codex's
+      # login file into each session, so give it the directory and an empty login.
+      - name: Prepare the runner
+        run: |
+          sudo mkdir -p -m 1777 /private/tmp
+          mkdir -p ~/.codex
+          echo '{}' > ~/.codex/auth.json
+
+      - name: Tests
+        run: python -m unittest discover -s eval/tests -t .
