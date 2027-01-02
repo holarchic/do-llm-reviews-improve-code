@@ -10,6 +10,6 @@ for: user · src: you · done: Phase B's report complete under its frozen prereg
 - [ ] .2 A5: tasks to 12 caught + 4 controls, a typed basis per defect · ~6 sessions
 - [ ] .3 A8: calibrate, pre-register, tag + Release, freeze; then run B (~5 h) and its report · ~1 session
 
-### T-004 — Decide on a quality eval: cheap to change safely · P3
+### T-004 — Decide on a quality eval: cheap to change safely · P3 · blocked: do-llm-reviews-improve-code:T-003
 for: user · src: you · done: a written go or no-go with its measure, tasks and cost
-- [ ] .1 Blocked on T-003. Sketch it: a later real change on top of each build, scored on its tests and regressions · ~1h
+- [ ] .1 Sketch it: a later real change on top of each build, scored on its tests and regressions · ~1h
